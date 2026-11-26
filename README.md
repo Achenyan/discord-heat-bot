@@ -33,7 +33,7 @@
 - **找鸡**：`/找鸡` 通过 SauceNAO 搜索图片来源；
 - **可调算法**：权重、半衰期、等级阈值都在 `config.yaml` 里，改完重启即可；
 - **中文图表**：自动寻找系统中文字体，找不到时自动退化为纯序号，不会显示方块；
-- **帖子首图**：榜单会读取每个帖子最早几条消息中的第一张图片，显示在作品下面；默认是占位图测试模式，关闭 `post_images_placeholder` 后才读真实首图；Discord 要求开启 **Message Content Intent**，否则 attachments 为空；
+- **帖子首图 / 占位图**：榜单会读取每个帖子最早几条消息中的第一张图片；有图用首图，没图用 `assets/day_placeholder.png`；默认占位图模式，审核通过后关闭 `post_images_placeholder` 即可读真实首图；Discord 要求开启 **Message Content Intent**，否则 attachments 为空；
 - **一键启动**：双击 `start.bat`，自动建虚拟环境、装依赖、生成 `.env`；
 - **默认走代理**：默认 `127.0.0.1:10808`，启动时自动识别 HTTP / SOCKS5。
 
@@ -215,18 +215,27 @@ python run.py --check
 
 热度排行榜。`channel` 留空 = 全部分区一起排；`tag` 只统计某个论坛标签下的帖子；`limit` 1–20。
 
-开启 `features.post_images`（默认开启）时，每个作品单独一个 Embed，帖子最早消息中的第一张图片显示在作品信息下面；超过 10 个时自动分成多条消息。图片读取失败或帖子没有图片时，退回原来的文字排行榜/图表模式。
+开启 `features.post_images`（默认开启）时，每个作品单独一个 Embed，格式统一为：
+
+```text
+#1
+[帖子名字](帖子链接) · 热度 19.7
+[图片]
+```
+
+有首图用首图，没有首图用占位图；超过 10 个时自动分成多条消息。`/heat top`、`/day`、`/week`、`/moon` 和定时榜单使用同一套格式。
 
 ### `/day` / `/week` / `/moon`
 
-分别输出日榜、周榜、月榜，固定展示周期内热度最高的 **10 个帖子**。开启首图后，每个作品一个 Embed，图片显示在作品信息下面：
+分别输出日榜、周榜、月榜，固定展示周期内热度最高的 **10 个帖子**。每个作品一个 Embed：
 
 ```text
-#1 你们最近在玩什么游戏？ · 热度 31.2
-[作品首图]
+#1
+[帖子名字](帖子链接) · 热度 19.7
+[首图或占位图]
 ```
 
-当前默认开启占位图测试模式：`/day`、`/week`、`/moon` 以及定时榜的图片全部使用 `assets/day_placeholder.png`，不需要 Message Content Intent。把 `features.post_images_placeholder` 设为 `false` 后，才读取论坛帖子真实首图，此时需要开启 Message Content Intent。
+当前默认开启占位图模式：所有帖子统一使用 `assets/day_placeholder.png`，不需要 Message Content Intent。把 `features.post_images_placeholder` 设为 `false` 后，会读取真实首图；某帖没有图片时仍然回退到占位图，此时需要开启 Message Content Intent。
 
 - 日榜：最近 24 小时新增消息 / 参与者，并计入近 24 小时互动；
 - 周榜：最近 7 天；
@@ -450,8 +459,8 @@ SAUCENAO_API_KEY=你的Key
 | `features.charts` | `true` | 是否附图（需 matplotlib；开启首图时排行榜不再追加图表） |
 | `features.chart_top_n` | `10` | 图表最多画几个 |
 | `features.chart_font` | `Microsoft YaHei` | 图表中文字体 |
-| `features.post_images` | `true` | 是否在榜单每个作品下面显示帖子首图 |
-| `features.post_images_placeholder` | `true` | 占位图测试模式：`/day`、`/week`、`/moon` 和定时榜统一显示 `assets/day_placeholder.png`；设为 `false` 才读取真实首图 |
+| `features.post_images` | `true` | 是否在榜单每个作品下面显示首图/占位图 |
+| `features.post_images_placeholder` | `true` | 占位图模式：所有作品统一显示 `assets/day_placeholder.png`；设为 `false` 后读取真实首图，无图帖子仍回退占位图 |
 | `log_level` | `INFO` | 日志级别 |
 
 ## 升级与数据目录

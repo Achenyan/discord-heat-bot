@@ -339,25 +339,15 @@ def period_image_embeds(
 
     embeds: list[discord.Embed] = []
     for rank, item in enumerate(ranking.posts, start=1):
-        medal = MEDALS.get(rank, "")
         embed = discord.Embed(
-            title=truncate(f"#{rank} {medal} {item.title}".strip(), 240),
+            title=f"#{rank}",
             url=item.url,
             color=color_for(item.heat.total, settings),
         )
-        lines = [
-            f"**热度 {item.heat.total:.1f}** {tier_text(item.heat.total, settings)}",
-            f"新增消息 `{format_int(item.added_messages)}` · 新增参与者 `{format_int(item.added_participants)}`",
-        ]
-        if item.heat.carry_over > 0:
-            lines.append(f"含延续 `{item.heat.carry_over:.1f}`")
-        lines.append(
-            f"[查看帖子]({item.url}) · 最后活跃 {discord.utils.format_dt(item.last_activity, 'R')}"
-        )
-        embed.description = "\n".join(lines)
-        image = PLACEHOLDER_URL if placeholder else images.get(item.thread_id)
-        if image:
-            embed.set_image(url=image)
+        title = item.title.replace("[", "［").replace("]", "］")
+        embed.description = f"[{truncate(title, 200)}]({item.url}) · 热度 {item.heat.total:.1f}"
+        image = PLACEHOLDER_URL if placeholder else images.get(item.thread_id, PLACEHOLDER_URL)
+        embed.set_image(url=image)
         embeds.append(embed)
     return header, embeds
 
@@ -402,25 +392,18 @@ def ranking_image_embeds(
 
     embeds: list[discord.Embed] = []
     for rank, item in enumerate(posts, start=1):
-        medal = MEDALS.get(rank, "")
         embed = discord.Embed(
-            title=truncate(f"#{rank} {medal} {item.post.title}".strip(), 240),
+            title=f"#{rank}",
             url=item.post.url,
             color=color_for(item.heat.total, settings),
         )
-        tags = ""
-        if item.post.tags:
-            tags = " · " + " ".join(f"`{tag}`" for tag in item.post.tags[:3])
-        lines = [
-            f"**热度 {item.heat.total:.1f}** {tier_text(item.heat.total, settings)} · {trend_text(item.trend_pct)}",
-            f"消息 `{format_int(item.post.total_messages)}` · 参与者 `{format_int(item.post.participants)}` · "
-            f"近 {settings.scan.window_hours}h 新消息 `{format_int(item.post.window_messages)}` · "
-            f"互动 `{format_int(item.post.window_reactions)}`{tags}",
-            f"[查看帖子]({item.post.url}) · 最后活跃 {discord.utils.format_dt(item.post.last_activity, 'R')}",
-        ]
-        embed.description = "\n".join(lines)
-        image = PLACEHOLDER_URL if placeholder else images.get(item.post.thread_id)
-        if image:
-            embed.set_image(url=image)
+        title = item.post.title.replace("[", "［").replace("]", "］")
+        embed.description = f"[{truncate(title, 200)}]({item.post.url}) · 热度 {item.heat.total:.1f}"
+        image = (
+            PLACEHOLDER_URL
+            if placeholder
+            else images.get(item.post.thread_id, PLACEHOLDER_URL)
+        )
+        embed.set_image(url=image)
         embeds.append(embed)
     return header, embeds

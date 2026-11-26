@@ -27,7 +27,11 @@ from ..embeds import (
 )
 from ..models import GuildHeat, ScheduledChannel
 from ..period import PERIODS, build_period_ranking
-from ..post_images import fetch_first_images, placeholder_file
+from ..post_images import (
+    embeds_need_placeholder,
+    fetch_first_images,
+    placeholder_file,
+)
 from ..scanner import THREAD_PARENT_TYPES
 from ..util import is_reset_text, parse_channel_tokens, parse_thread_ref
 
@@ -259,29 +263,37 @@ class HeatCog(commands.Cog, name="Heat"):
         )
 
         if self.settings.features.post_images:
-            images = await fetch_first_images(
-                self.bot,
-                [item.post.thread_id for item in selected],
-            )
-            log.info("当前排行首图：%d/%d", len(images), len(selected))
-            if images:
-                header, embeds = ranking_image_embeds(
-                    scope,
-                    selected,
-                    self.settings,
-                    images,
-                    total=total,
-                    note=note,
-                    cached=result.from_cache,
-                    stale=result.stale,
+            if self.settings.features.post_images_placeholder:
+                images: dict[int, str] = {}
+                placeholder = True
+            else:
+                images = await fetch_first_images(
+                    self.bot,
+                    [item.post.thread_id for item in selected],
                 )
-                for index in range(0, len(embeds), 10):
-                    await interaction.followup.send(
-                        content=header if index == 0 else None,
-                        embeds=embeds[index : index + 10],
-                        ephemeral=True,
-                    )
-                return
+                log.info("当前排行首图：%d/%d", len(images), len(selected))
+                placeholder = False
+
+            header, embeds = ranking_image_embeds(
+                scope,
+                selected,
+                self.settings,
+                images,
+                total=total,
+                note=note,
+                cached=result.from_cache,
+                stale=result.stale,
+                placeholder=placeholder,
+            )
+            for index in range(0, len(embeds), 10):
+                page = embeds[index : index + 10]
+                await interaction.followup.send(
+                    content=header if index == 0 else None,
+                    embeds=page,
+                    file=placeholder_file() if embeds_need_placeholder(page) else None,
+                    ephemeral=True,
+                )
+            return
 
         require_chart = self.settings.features.charts if chart is None else chart
         file: discord.File | None = None
@@ -331,28 +343,28 @@ class HeatCog(commands.Cog, name="Heat"):
         )
         if self.settings.features.post_images:
             if self.settings.features.post_images_placeholder:
-                header, embeds = period_image_embeds(
-                    ranking,
-                    self.settings,
-                    {},
-                    placeholder=True,
+                images = {}
+                placeholder = True
+            else:
+                images = await fetch_first_images(
+                    self.bot,
+                    [item.thread_id for item in ranking.posts],
                 )
-                await interaction.followup.send(
-                    content=header,
-                    embeds=embeds,
-                    file=placeholder_file(),
-                    ephemeral=True,
-                )
-                return
-            images = await fetch_first_images(
-                self.bot,
-                [item.thread_id for item in ranking.posts],
+                log.info("%s 首图：%d/%d", spec.label, len(images), len(ranking.posts))
+                placeholder = False
+            header, embeds = period_image_embeds(
+                ranking,
+                self.settings,
+                images,
+                placeholder=placeholder,
             )
-            log.info("%s 首图：%d/%d", spec.label, len(images), len(ranking.posts))
-            if images:
-                header, embeds = period_image_embeds(ranking, self.settings, images)
-                await interaction.followup.send(content=header, embeds=embeds, ephemeral=True)
-                return
+            await interaction.followup.send(
+                content=header,
+                embeds=embeds,
+                file=placeholder_file() if embeds_need_placeholder(embeds) else None,
+                ephemeral=True,
+            )
+            return
         await interaction.followup.send(embed=period_embed(ranking, self.settings), ephemeral=True)
     @app_commands.command(name="day", description="日榜：最近 24 小时热度最高的 10 个帖子")
     @guild_only_check

@@ -149,12 +149,13 @@ def test_top_command_sends_embed(tmp_path) -> None:
         return interaction
 
     interaction = asyncio.run(scenario())
-    assert interaction.response.deferred is True
     payload = interaction.followup.calls[0]
-    embed = payload["embed"]
-    assert embed.title.endswith("帖子热度排行")
-    assert len(embed.fields) == 3
-    assert payload["file"] is None
+    assert "帖子热度排行" in payload["content"]
+    assert len(payload["embeds"]) == 3
+    assert payload["embeds"][0].title == "#1"
+    assert "热度" in (payload["embeds"][0].description or "")
+    assert payload["embeds"][0].image.url == "attachment://day_placeholder.png"
+    assert payload["file"] is not None
     assert payload["ephemeral"] is True
     assert interaction.response.defer_kwargs["ephemeral"] is True
 
@@ -177,9 +178,9 @@ def test_top_command_filters_by_tag(tmp_path) -> None:
         return interaction
 
     interaction = asyncio.run(scenario())
-    embed = interaction.followup.calls[0]["embed"]
-    assert len(embed.fields) == 1
-    assert "标签" in embed.description
+    payload = interaction.followup.calls[0]
+    assert len(payload["embeds"]) == 1
+    assert "标签" in payload["content"]
 
 
 def test_overview_command_sends_embed(tmp_path) -> None:

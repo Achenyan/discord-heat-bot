@@ -151,3 +151,11 @@ def placeholder_file() -> discord.File | None:
         log.warning("占位图不存在：assets/%s", PLACEHOLDER_FILENAME)
         return None
     return discord.File(path, filename=PLACEHOLDER_FILENAME)
+
+
+def embeds_need_placeholder(embeds: Iterable[discord.Embed]) -> bool:
+    """检查一组 Embed 是否有任何一条使用了占位图。"""
+    return any(
+        embed.image is not None and embed.image.url == PLACEHOLDER_URL
+        for embed in embeds
+    )

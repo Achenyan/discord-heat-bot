@@ -224,7 +224,7 @@ def test_ranking_image_embeds_uses_first_image(tmp_path: Path) -> None:
     assert "帖子热度排行" in header
     assert len(embeds) == 2
     assert embeds[0].image.url == "https://cdn.example/1.png"
-    assert embeds[1].image.url is None
+    assert embeds[1].image.url == "attachment://day_placeholder.png"
 
 
 def test_period_placeholder_uses_placeholder_for_every_post(tmp_path: Path) -> None:

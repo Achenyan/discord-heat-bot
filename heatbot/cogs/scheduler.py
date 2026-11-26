@@ -14,7 +14,7 @@ from discord.ext import commands, tasks
 from ..config import Settings
 from ..embeds import period_embed, period_image_embeds
 from ..period import PERIODS, build_period_ranking
-from ..post_images import fetch_first_images, placeholder_file
+from ..post_images import embeds_need_placeholder, fetch_first_images, placeholder_file
 from ..scheduling import due_periods, period_key
 from ..storage import utcnow
 
@@ -164,20 +164,22 @@ class SchedulerCog(commands.Cog, name="Scheduler"):
         )
         if self.settings.features.post_images:
             if self.settings.features.post_images_placeholder:
-                header, embeds = period_image_embeds(
-                    ranking,
-                    self.settings,
-                    {},
-                    placeholder=True,
+                images: dict[int, str] = {}
+                placeholder = True
+            else:
+                images = await fetch_first_images(
+                    self.bot,
+                    [item.thread_id for item in ranking.posts],
                 )
-                return header, embeds, placeholder_file()
-            images = await fetch_first_images(
-                self.bot,
-                [item.thread_id for item in ranking.posts],
+                placeholder = False
+            header, embeds = period_image_embeds(
+                ranking,
+                self.settings,
+                images,
+                placeholder=placeholder,
             )
-            if images:
-                header, embeds = period_image_embeds(ranking, self.settings, images)
-                return header, embeds, None
+            file = placeholder_file() if embeds_need_placeholder(embeds) else None
+            return header, embeds, file
         return None, [period_embed(ranking, self.settings)], None
 
     async def build_embed(self, guild: discord.Guild, spec, *, now=None, apply_carry: bool = True):
