@@ -1,0 +1,101 @@
+# ===================== Discord 帖子热度机器人 =====================
+# Token 不要写在这里，复制 .env.example 为 .env 并填写 DISCORD_TOKEN。
+
+# 读取 Token 的环境变量名
+token_env: DISCORD_TOKEN
+
+# 建议填服务器 ID：斜杠命令立即生效。
+# 留 0 则全局同步（Discord 最长需要约 1 小时才会显示）。
+guild_id: 0
+
+# 本地代理：默认 127.0.0.1:10808。
+# scheme: auto 会自动识别 HTTP / SOCKS5；也可手动填 http 或 socks5。
+# 不需要代理时把 enabled 改成 false。
+proxy:
+  enabled: true
+  scheme: auto
+  host: 127.0.0.1
+  port: 10808
+
+# 定时榜单：每天 00:00 日榜、周一 00:00 周榜、每月 1 日 00:00 月榜
+# 发布频道通过 Discord 里的 /schedule channel:#频道 设置（保存在数据库）。
+scheduled_rankings:
+  # 用哪个时区判断“0 点”和“周一/每月 1 日”
+  timezone: "Asia/Shanghai"
+  # 机器人如果在 0 点后重启，最多补发多少小时内错过的榜单（0 = 只在 0 点这一小时发）
+  catch_up_hours: 3
+
+# 快照数据库（相对本文件所在目录），用于计算“相比上一个统计窗口”的热度变化
+database: data/heat.db
+retention_days: 45
+
+# 只统计这些论坛频道（填频道 ID）；留空表示服务器内全部论坛频道
+channels: []
+#   - 123456789012345678
+
+# 只统计这些分类下的论坛频道（channels 为空时生效）
+category_ids: []
+#   - 987654321098765432
+
+# 额外把普通文字频道里的“子区(Thread)”也当作帖子统计
+extra_thread_channels: []
+#   - 111111111111111111
+
+scan:
+  # “近 X 小时”统计窗口，也是热度变化对比的间隔
+  window_hours: 24
+  # 每个帖子最多回溯多少条消息：50 = 一次 API 请求，越大越准也越慢
+  sample_messages: 50
+  # 每个分区最多统计多少个帖子（活跃帖子优先）
+  max_threads_per_channel: 120
+  # 是否统计已归档的帖子
+  include_archived: true
+  # 是否额外请求帖子首楼（首楼的表情互动也计入；每个帖子多一次 API 请求）
+  include_starter_message: false
+  # 最后消息早于统计窗口的帖子直接跳过消息历史请求，只按元数据算热度（大幅提速）
+  skip_inactive_threads: true
+  # 并发抓取数，过高容易触发 Discord 限流
+  concurrency: 8
+  # 单个帖子抓取超时（秒）
+  request_timeout: 25
+  # 扫描结果缓存时间（秒）；缓存刷新任务每 6 小时重写一次
+  cache_ttl_seconds: 21600
+  # 同一个帖子两次普通快照的最小间隔（秒）；缓存刷新和定时发榜会强制写快照
+  snapshot_min_interval_seconds: 3600
+  # 每 6 小时扫描一次服务器并写入缓存；手动查询直接读最近一次缓存/快照
+  cache_refresh_hours: 6
+
+scoring:
+  # 四项指标权重（使用 ln(1+x) 压缩后加权求和）
+  weights:
+    messages: 0.35      # 帖子总消息数（规模，再乘评论数量系数）
+    participants: 0.15  # 参与人数
+    recent: 0.20        # 统计窗口内的新消息数（近况）
+    reactions: 0.30     # 统计窗口内的表情回应数（互动，已提高权重）
+  # 新鲜度半衰期：最后活跃时间每过这么多小时，新鲜度减半
+  half_life_hours: 72
+  # 新鲜度下限，避免老帖分数直接归零
+  floor: 0.15
+  # 缩放系数：控制整体分数区间
+  scale: 10
+  # 热度上限
+  cap: 100
+  # 等级阈值：爆 / 热 / 温 / 冷
+  tier_hot: 60
+  tier_warm: 35
+  tier_cool: 15
+
+features:
+  # 是否在 /heat top 中附带 PNG 图表（需要安装 matplotlib）
+  # 开启 post_images 时，排行榜改为每个作品一张首图卡片，图表不再追加
+  charts: true
+  chart_top_n: 10
+  # 图表中文字体；找不到时会自动尝试常见中文字体，再不行则退化为纯序号
+  chart_font: "Microsoft YaHei"
+  # 是否在榜单每个作品下面显示帖子首楼的第一张图片
+  post_images: true
+  # 占位图测试模式：所有榜单图片统一使用 assets/day_placeholder.png
+  # 设为 false 才读取论坛帖子真实首图
+  post_images_placeholder: true
+
+log_level: INFO

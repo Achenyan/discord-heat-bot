@@ -1,0 +1,15 @@
+.env
+config.yaml
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+pytest-of-*/
+data/
+dist/
+*.db
+*.db-wal
+*.db-shm
+/heat-preview.png

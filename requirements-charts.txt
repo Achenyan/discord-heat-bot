@@ -1,0 +1,3 @@
+-r requirements.txt
+# Optional: PNG charts for /heat top (comment out if not needed)
+matplotlib>=3.8

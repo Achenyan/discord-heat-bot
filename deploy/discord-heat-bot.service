@@ -1,0 +1,22 @@
+[Unit]
+Description=Discord Heat Bot
+Documentation=file:///opt/discord-heat-bot/README.md
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=simple
+User=discordbot
+Group=discordbot
+WorkingDirectory=/opt/discord-heat-bot
+Environment=PYTHONUTF8=1
+Environment=PYTHONIOENCODING=utf-8
+ExecStart=/opt/discord-heat-bot/.venv/bin/python /opt/discord-heat-bot/run.py
+Restart=always
+RestartSec=10
+TimeoutStopSec=30
+NoNewPrivileges=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target
