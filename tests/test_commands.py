@@ -155,7 +155,7 @@ def test_top_command_sends_embed(tmp_path) -> None:
     assert payload["embeds"][0].title == "#1"
     assert "热度" in (payload["embeds"][0].description or "")
     assert payload["embeds"][0].image.url == "attachment://day_placeholder.png"
-    assert payload["file"] is not None
+    assert payload["files"]
     assert payload["ephemeral"] is True
     assert interaction.response.defer_kwargs["ephemeral"] is True
 
@@ -296,7 +296,7 @@ def test_day_command_sends_embed(tmp_path) -> None:
     assert len(call["embeds"]) == 1
     assert "热度" in (call["embeds"][0].description or "")
     assert call["embeds"][0].image.url == "attachment://day_placeholder.png"
-    assert call["file"] is not None
+    assert call["files"]
     assert scanner.forced is False
     assert scanner.force_snapshot is False
     assert call["ephemeral"] is True

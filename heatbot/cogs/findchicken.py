@@ -1,4 +1,4 @@
-"""「找鸡」：用 SauceNAO 搜索图片来源。"""
+"""「找鸡」：用 SauceNAO + IQDB + TraceMoe 搜索图片出处。"""
 
 from __future__ import annotations
 
@@ -11,13 +11,22 @@ import discord
 from discord import app_commands
 from discord.ext import commands
 
-from ..findchicken import SauceNAOClient, SauceNAOError, format_hits, parse_results
+from ..findchicken import (
+    SauceNAOClient,
+    SauceNAOError,
+    format_hits,
+    format_iqdb_embed,
+    format_tracemoe_embed,
+    parse_results,
+)
+from ..iqdb import IQDBClient, IQDBError
+from ..tracemoe import TraceMoeClient, TraceMoeError
 from ..embeds import error_embed
 from .heat import UserError
 
 log = logging.getLogger(__name__)
 
-_API_KEY_ENV = "SAUCENAO_API_KEY"
+_SAUCE_KEY_ENV = "SAUCENAO_API_KEY"
 _MAX_IMAGE_BYTES = 10 * 1024 * 1024
 _SIMILARITY_THRESHOLD = 30.0
 _MAX_RESULTS = 3
@@ -32,22 +41,13 @@ def _is_image_attachment(attachment: discord.Attachment) -> bool:
 
 
 class FindChickenCog(commands.Cog, name="FindChicken"):
-    """SauceNAO 图片搜索。"""
+    """SauceNAO + IQDB + TraceMoe 图片搜索。"""
 
     def __init__(self, bot: commands.Bot) -> None:
         self.bot = bot
 
-    def _api_key(self) -> str:
-        return (os.environ.get(_API_KEY_ENV) or "").strip()
-
-    def _missing_key_error(self) -> UserError:
-        return UserError(
-            "还没有配置 SauceNAO API Key。\n"
-            "1. 注册 SauceNAO 并获取 API Key：\n"
-            "   <https://saucenao.com/user.php?page=search-api>\n"
-            f"2. 在 `.env` 添加 `{_API_KEY_ENV}=你的Key`\n"
-            "3. 重启机器人后再试。"
-        )
+    def _sauce_key(self) -> str:
+        return (os.environ.get(_SAUCE_KEY_ENV) or "").strip()
 
     def _session(self) -> aiohttp.ClientSession:
         session = getattr(self.bot.http, "_HTTPClient__session", None)
@@ -55,9 +55,8 @@ class FindChickenCog(commands.Cog, name="FindChicken"):
             raise UserError("机器人还没有连接 Discord，请稍后再试。")
         return session
 
-    def _client(self, api_key: str) -> SauceNAOClient:
-        proxy = getattr(self.bot.http, "proxy", None)
-        return SauceNAOClient(self._session(), api_key=api_key, proxy=proxy)
+    def _proxy(self) -> str | None:
+        return getattr(self.bot.http, "proxy", None)
 
     async def _search(
         self,
@@ -66,47 +65,117 @@ class FindChickenCog(commands.Cog, name="FindChicken"):
         attachment: discord.Attachment | None = None,
         image_url: str | None = None,
     ) -> None:
-        api_key = self._api_key()
-        if not api_key:
-            raise self._missing_key_error()
         if attachment is None and not image_url:
             raise UserError("请上传一张图片，或提供图片链接。")
 
         await interaction.response.defer(thinking=True)
-        client = self._client(api_key)
 
-        try:
-            if attachment is not None:
-                if not _is_image_attachment(attachment):
-                    raise UserError("这个附件不是图片。")
-                if attachment.size > _MAX_IMAGE_BYTES:
-                    raise UserError("图片超过 10MB，请压缩后再试。")
-                try:
-                    data = await attachment.read()
-                except Exception as exc:
-                    raise UserError("读取 Discord 附件失败，请重试。") from exc
-                payload = await client.search_bytes(data, attachment.filename)
+        data: bytes | None = None
+        filename = "image.jpg"
+        if attachment is not None:
+            if not _is_image_attachment(attachment):
+                raise UserError("这个附件不是图片。")
+            if attachment.size > _MAX_IMAGE_BYTES:
+                raise UserError("图片超过 10MB，请压缩后再试。")
+            try:
+                data = await attachment.read()
+            except Exception as exc:
+                raise UserError("读取 Discord 附件失败，请重试。") from exc
+            filename = attachment.filename or "image.jpg"
+        elif not str(image_url).lower().startswith(("http://", "https://")):
+            raise UserError("图片链接必须以 http:// 或 https:// 开头。")
+
+        session = self._session()
+        proxy = self._proxy()
+        use_file = attachment is not None
+
+        sauce_key = self._sauce_key()
+        sauce_coro = None
+        if sauce_key:
+            client = SauceNAOClient(session, api_key=sauce_key, proxy=proxy)
+            sauce_coro = (
+                client.search_bytes(data or b"", filename)
+                if use_file
+                else client.search_url(str(image_url))
+            )
+
+        iqdb_client = IQDBClient(session, proxy=proxy, timeout=15.0)
+        iqdb_coro = (
+            iqdb_client.search_bytes(data or b"", filename)
+            if use_file
+            else iqdb_client.search_url(str(image_url))
+        )
+
+        tracemoe_client = TraceMoeClient(session, proxy=proxy, timeout=25.0)
+        tracemoe_coro = (
+            tracemoe_client.search_bytes(data or b"", filename)
+            if use_file
+            else tracemoe_client.search_url(str(image_url))
+        )
+
+        coros = [c for c in (sauce_coro, iqdb_coro, tracemoe_coro) if c is not None]
+        results = await asyncio.gather(*coros, return_exceptions=True)
+        index = 0
+
+        sauce_payload = None
+        sauce_error: str | None = None
+        if sauce_coro is not None:
+            outcome = results[index]
+            index += 1
+            if isinstance(outcome, BaseException):
+                sauce_error = self._err_text(outcome, SauceNAOError, "SauceNAO")
             else:
-                payload = await client.search_url(str(image_url))
-        except SauceNAOError as exc:
-            raise UserError(str(exc)) from exc
-        except asyncio.TimeoutError as exc:
-            raise UserError("SauceNAO 请求超时，请稍后再试。") from exc
-        except aiohttp.ClientError as exc:
-            raise UserError(f"连接 SauceNAO 失败（{type(exc).__name__}），请检查代理。") from exc
+                sauce_payload = outcome
+        else:
+            sauce_error = "未配置 SAUCENAO_API_KEY，已跳过；IQDB / TraceMoe 结果见下。"
 
-        hits = parse_results(
-            payload,
-            threshold=_SIMILARITY_THRESHOLD,
-            max_results=_MAX_RESULTS,
+        iqdb_hits = []
+        iqdb_error: str | None = None
+        outcome = results[index]
+        index += 1
+        if isinstance(outcome, BaseException):
+            iqdb_error = self._err_text(outcome, IQDBError, "IQDB")
+        else:
+            iqdb_hits = outcome
+
+        tracemoe_hits = []
+        tracemoe_error: str | None = None
+        outcome = results[index]
+        if isinstance(outcome, BaseException):
+            tracemoe_error = self._err_text(outcome, TraceMoeError, "TraceMoe")
+        else:
+            tracemoe_hits = outcome
+
+        hits = (
+            parse_results(
+                sauce_payload,
+                threshold=_SIMILARITY_THRESHOLD,
+                max_results=_MAX_RESULTS,
+            )
+            if isinstance(sauce_payload, dict)
+            else []
         )
-        await interaction.followup.send(
-            embed=format_hits(hits, threshold=_SIMILARITY_THRESHOLD),
-        )
+
+        embeds = [
+            format_hits(hits, threshold=_SIMILARITY_THRESHOLD, sauce_error=sauce_error),
+            format_iqdb_embed(iqdb_hits, error=iqdb_error),
+            format_tracemoe_embed(tracemoe_hits, error=tracemoe_error),
+        ]
+        await interaction.followup.send(embeds=embeds[:10])
+
+    @staticmethod
+    def _err_text(error: BaseException, known: type[BaseException], name: str) -> str:
+        if isinstance(error, known):
+            return str(error)
+        if isinstance(error, asyncio.TimeoutError):
+            return f"{name} 请求超时，请稍后再试。"
+        if isinstance(error, aiohttp.ClientError):
+            return f"连接 {name} 失败（{type(error).__name__}），请检查代理。"
+        return f"{name} 请求失败（{type(error).__name__}）。"
 
     @app_commands.command(
         name="找鸡",
-        description="找鸡：用 SauceNAO 搜索图片出处",
+        description="找鸡：用 SauceNAO + IQDB + TraceMoe 搜索图片出处",
     )
     @app_commands.describe(
         image="上传一张图片",

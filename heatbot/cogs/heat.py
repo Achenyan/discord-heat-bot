@@ -27,9 +27,11 @@ from ..embeds import (
 )
 from ..models import GuildHeat, ScheduledChannel
 from ..period import PERIODS, build_period_ranking
+from ..image_attach import page_files
 from ..post_images import (
+    embeds_need_oversize,
     embeds_need_placeholder,
-    fetch_first_images,
+    oversize_file,
     placeholder_file,
 )
 from ..scanner import THREAD_PARENT_TYPES
@@ -154,6 +156,54 @@ class HeatCog(commands.Cog, name="Heat"):
             except Exception:
                 log.exception("缓存刷新 %s 失败", guild.name)
 
+    async def _ack(self, interaction: discord.Interaction) -> bool:
+        """尽早 ACK 交互；交互已过期（10062）时返回 False，避免整段报错。"""
+        try:
+            await interaction.response.defer(thinking=True, ephemeral=True)
+            return True
+        except discord.NotFound:
+            log.info("交互已过期（可能是网络抖动导致 ACK 超时），忽略本次命令")
+            return False
+
+    def _http_session(self):
+        http = getattr(self.bot, "http", None)
+        session = getattr(http, "_HTTPClient__session", None)
+        if session is None or getattr(session, "closed", True):
+            return None
+        return session
+
+    async def _resolve_images(self, pairs: list[tuple[int, str | None]]):
+        """手动查询用 URL 直链，不下载图片（临时回复，省流量）。
+
+        定时榜单才走附件上传；这里始终返回 URL 引用或占位图。
+        """
+        feats = self.settings.features
+        if feats.post_images_placeholder:
+            return {}, {}, True
+        return {tid: url for tid, url in pairs if url}, {}, False
+
+    async def _send_image_pages(self, interaction, header, embeds, pairs, refs, blobs) -> None:
+        for index in range(0, len(embeds), 10):
+            page = embeds[index : index + 10]
+            page_tids = [tid for tid, _ in pairs[index : index + 10]]
+            files = page_files(page_tids, blobs, refs) if blobs else []
+            if embeds_need_oversize(page):
+                oversize = oversize_file()
+                if oversize is not None:
+                    files.append(oversize)
+            if embeds_need_placeholder(page):
+                placeholder = placeholder_file()
+                if placeholder is not None:
+                    files.append(placeholder)
+            kwargs: dict = {
+                "content": header if index == 0 else None,
+                "embeds": page,
+                "ephemeral": True,
+            }
+            if files:
+                kwargs["files"] = files
+            await interaction.followup.send(**kwargs)
+
     async def _cached_or_scan(self, guild: discord.Guild):
         """手动查询优先用最近一次缓存；没有缓存时才扫描一次。"""
         result = self.scanner.get_cached_heat(guild)
@@ -174,7 +224,8 @@ class HeatCog(commands.Cog, name="Heat"):
         if channel and channel.strip().casefold() not in {"all", "全部", "全部分区"} and target is None:
             raise UserError(f"找不到分区 `{channel}`，请从自动补全里选择。")
 
-        await interaction.response.defer(thinking=True, ephemeral=True)
+        if not await self._ack(interaction):
+            return
         result = await self._cached_or_scan(guild)
         if target is not None:
             result = GuildHeat(
@@ -226,7 +277,8 @@ class HeatCog(commands.Cog, name="Heat"):
         if channel and channel.strip().casefold() not in {"all", "全部", "全部分区"} and target is None:
             raise UserError(f"找不到分区 `{channel}`，请从自动补全里选择。")
 
-        await interaction.response.defer(thinking=True, ephemeral=True)
+        if not await self._ack(interaction):
+            return
         result = await self._cached_or_scan(guild)
 
         pool = [
@@ -263,36 +315,20 @@ class HeatCog(commands.Cog, name="Heat"):
         )
 
         if self.settings.features.post_images:
-            if self.settings.features.post_images_placeholder:
-                images: dict[int, str] = {}
-                placeholder = True
-            else:
-                images = await fetch_first_images(
-                    self.bot,
-                    [item.post.thread_id for item in selected],
-                )
-                log.info("当前排行首图：%d/%d", len(images), len(selected))
-                placeholder = False
-
+            pairs = [(item.post.thread_id, item.post.image_url) for item in selected]
+            refs, blobs, placeholder = await self._resolve_images(pairs)
             header, embeds = ranking_image_embeds(
                 scope,
                 selected,
                 self.settings,
-                images,
+                refs,
                 total=total,
                 note=note,
                 cached=result.from_cache,
                 stale=result.stale,
                 placeholder=placeholder,
             )
-            for index in range(0, len(embeds), 10):
-                page = embeds[index : index + 10]
-                await interaction.followup.send(
-                    content=header if index == 0 else None,
-                    embeds=page,
-                    file=placeholder_file() if embeds_need_placeholder(page) else None,
-                    ephemeral=True,
-                )
+            await self._send_image_pages(interaction, header, embeds, pairs, refs, blobs)
             return
 
         require_chart = self.settings.features.charts if chart is None else chart
@@ -313,7 +349,10 @@ class HeatCog(commands.Cog, name="Heat"):
             except Exception:
                 log.exception("生成图表失败")
 
-        await interaction.followup.send(embed=embed, file=file, ephemeral=True)
+        chart_kwargs: dict = {"embed": embed, "ephemeral": True}
+        if file is not None:
+            chart_kwargs["file"] = file
+        await interaction.followup.send(**chart_kwargs)
 
     # -- 顶层榜单命令 -----------------------------------------------------
     async def _send_period(self, interaction: discord.Interaction, key: str) -> None:
@@ -321,7 +360,8 @@ class HeatCog(commands.Cog, name="Heat"):
         assert guild is not None
         spec = PERIODS[key]
 
-        await interaction.response.defer(thinking=True, ephemeral=True)
+        if not await self._ack(interaction):
+            return
         now = discord.utils.utcnow()
         data = await asyncio.to_thread(
             self.bot.storage.period_activity,
@@ -342,28 +382,15 @@ class HeatCog(commands.Cog, name="Heat"):
             daily_carry=daily_carry,
         )
         if self.settings.features.post_images:
-            if self.settings.features.post_images_placeholder:
-                images = {}
-                placeholder = True
-            else:
-                images = await fetch_first_images(
-                    self.bot,
-                    [item.thread_id for item in ranking.posts],
-                )
-                log.info("%s 首图：%d/%d", spec.label, len(images), len(ranking.posts))
-                placeholder = False
+            pairs = [(p.thread_id, p.image_url) for p in ranking.posts]
+            refs, blobs, placeholder = await self._resolve_images(pairs)
             header, embeds = period_image_embeds(
                 ranking,
                 self.settings,
-                images,
+                refs,
                 placeholder=placeholder,
             )
-            await interaction.followup.send(
-                content=header,
-                embeds=embeds,
-                file=placeholder_file() if embeds_need_placeholder(embeds) else None,
-                ephemeral=True,
-            )
+            await self._send_image_pages(interaction, header, embeds, pairs, refs, blobs)
             return
         await interaction.followup.send(embed=period_embed(ranking, self.settings), ephemeral=True)
     @app_commands.command(name="day", description="日榜：最近 24 小时热度最高的 10 个帖子")
@@ -394,7 +421,8 @@ class HeatCog(commands.Cog, name="Heat"):
     async def limit(self, interaction: discord.Interaction, channels: str | None = None) -> None:
         guild = interaction.guild
         assert guild is not None
-        await interaction.response.defer(thinking=True, ephemeral=True)
+        if not await self._ack(interaction):
+            return
 
         if channels is None:
             current = await asyncio.to_thread(self.runtime.get_channel_limit, guild.id)
@@ -454,7 +482,8 @@ class HeatCog(commands.Cog, name="Heat"):
         if test and (reset or channel is not None):
             raise UserError("`test` 不能和 `channel` / `reset` 同时使用。")
 
-        await interaction.response.defer(thinking=True, ephemeral=True)
+        if not await self._ack(interaction):
+            return
 
         if test:
             scheduled = await asyncio.to_thread(self.runtime.get_scheduled_channel, guild.id)
@@ -545,7 +574,8 @@ class HeatCog(commands.Cog, name="Heat"):
         if parent_id not in allowed:
             raise UserError("该帖子所在频道不在机器人读取范围内（管理员可用 `/limit` 调整）。")
 
-        await interaction.response.defer(thinking=True, ephemeral=True)
+        if not await self._ack(interaction):
+            return
 
         scored = await self.scanner.scan_thread(thread)
         channel_name = thread.parent.name if thread.parent else "未知分区"
@@ -559,7 +589,8 @@ class HeatCog(commands.Cog, name="Heat"):
     async def refresh(self, interaction: discord.Interaction) -> None:
         guild = interaction.guild
         assert guild is not None
-        await interaction.response.defer(thinking=True, ephemeral=True)
+        if not await self._ack(interaction):
+            return
 
         started = time.perf_counter()
         self.scanner.invalidate(guild.id)
@@ -587,7 +618,8 @@ class HeatCog(commands.Cog, name="Heat"):
     @guild_only_check
     @app_commands.checks.has_permissions(manage_guild=True)
     async def settings_cmd(self, interaction: discord.Interaction) -> None:
-        await interaction.response.defer(thinking=True, ephemeral=True)
+        if not await self._ack(interaction):
+            return
         stats = await asyncio.to_thread(self.bot.storage.stats)  # type: ignore[attr-defined]
         await interaction.followup.send(
             embed=settings_embed(self.settings, stats),

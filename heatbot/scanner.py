@@ -8,7 +8,10 @@ import time
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 
+import aiohttp
 import discord
+
+from .post_images import first_image_url
 
 from .config import Settings
 from .models import ChannelHeat, GuildHeat, PostSample, ScoredPost
@@ -433,6 +436,9 @@ class HeatScanner:
                 raise ScanError(f"无权访问（{exc}）") from exc
             except discord.HTTPException as exc:
                 raise ScanError(f"Discord 接口错误（{exc.status}）") from exc
+            except (aiohttp.ClientError, OSError) as exc:
+                # 代理断开 / TLS 被重置等网络层错误，按单帖失败处理，避免刷整段堆栈。
+                raise ScanError(f"网络连接中断（{type(exc).__name__}）") from exc
 
     async def _collect(self, thread: discord.Thread) -> PostSample:
         cfg = self.settings.scan
@@ -486,6 +492,8 @@ class HeatScanner:
         window_reactions = 0
         authors: set[int] = set()
         saw_starter = False
+        image_url: str | None = None
+        image_at: datetime | None = None
 
         async for message in thread.history(limit=cfg.sample_messages):
             sample_size += 1
@@ -494,12 +502,17 @@ class HeatScanner:
                 last_activity = created
             if message.id == thread.id:
                 saw_starter = True
-            if created < cutoff:
-                break  # 消息按时间倒序返回，更早的都不在窗口内
-            window_messages += 1
-            window_reactions += sum(reaction.count for reaction in message.reactions)
-            if not message.author.bot:
-                authors.add(message.author.id)
+            if created >= cutoff:
+                window_messages += 1
+                window_reactions += sum(reaction.count for reaction in message.reactions)
+                if not message.author.bot:
+                    authors.add(message.author.id)
+            # 首图不受统计窗口限制：遍历整页消息，取时间最早的一张，
+            # 否则窗口外首楼的图会被漏掉，导致有图的帖子显示占位图。
+            candidate_image = first_image_url(message)
+            if candidate_image and (image_at is None or created < image_at):
+                image_url = candidate_image
+                image_at = created
 
         if cfg.include_starter_message and not saw_starter:
             starter = thread.starter_message
@@ -510,10 +523,15 @@ class HeatScanner:
                     starter = None
                 except discord.HTTPException as exc:
                     log.debug("获取帖子 %s 首楼失败：%s", thread.id, exc)
-            if starter is not None and ensure_aware(starter.created_at) >= cutoff:
-                window_reactions += sum(reaction.count for reaction in starter.reactions)
-                if not starter.author.bot:
-                    authors.add(starter.author.id)
+            if starter is not None:
+                # 首楼图片不受统计窗口限制，否则窗口外首楼的图会丢失
+                starter_image = first_image_url(starter)
+                if starter_image:
+                    image_url = starter_image
+                if ensure_aware(starter.created_at) >= cutoff:
+                    window_reactions += sum(reaction.count for reaction in starter.reactions)
+                    if not starter.author.bot:
+                        authors.add(starter.author.id)
 
         if estimated:
             total_messages = sample_size
@@ -529,4 +547,5 @@ class HeatScanner:
             window_reactions=window_reactions,
             window_authors=len(authors),
             sample_size=sample_size,
+            image_url=image_url,
         )

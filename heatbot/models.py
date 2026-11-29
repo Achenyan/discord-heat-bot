@@ -30,6 +30,7 @@ class PostSample:
     archived: bool = False
     message_count_estimated: bool = False
     sample_size: int = 0
+    image_url: str | None = None
 
 
 @dataclass(slots=True)
@@ -134,6 +135,7 @@ class PeriodRecord:
     latest: SnapshotPoint
     baseline: SnapshotPoint | None
     estimated: bool
+    image_url: str | None = None
 
 
 @dataclass(slots=True)
@@ -174,3 +176,4 @@ class PeriodPost:
     estimated: bool
     baseline_at: datetime | None
     latest_at: datetime
+    image_url: str | None = None

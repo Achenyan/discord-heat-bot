@@ -75,7 +75,7 @@ class FakeChannel:
     def permissions_for(self, me):
         return SimpleNamespace(send_messages=True, embed_links=True)
 
-    async def send(self, *, embed=None, embeds=None, content=None, file=None):
+    async def send(self, *, embed=None, embeds=None, content=None, file=None, files=None):
         self.sent.append((content, embeds if embeds is not None else [embed]))
 
 
@@ -135,7 +135,7 @@ def test_scheduler_network_error_does_not_mark_sent(tmp_path, monkeypatch) -> No
     cog, storage, scanner = make_cog(tmp_path)
 
     class FailingChannel(FakeChannel):
-        async def send(self, *, embed=None, embeds=None, content=None, file=None):
+        async def send(self, *, embed=None, embeds=None, content=None, file=None, files=None):
             raise aiohttp.ServerDisconnectedError()
 
     channel = FailingChannel()

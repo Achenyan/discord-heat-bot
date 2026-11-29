@@ -146,6 +146,7 @@ def format_hits(
     hits: list[SauceHit],
     *,
     threshold: float = 30.0,
+    sauce_error: str | None = None,
 ) -> discord.Embed:
     embed = discord.Embed(title="🔎 找鸡结果", color=0x5865F2)
 
@@ -162,6 +163,8 @@ def format_hits(
             if index != len(hits):
                 lines.append("")
         sauce_value = "\n".join(lines)
+    elif sauce_error:
+        sauce_value = sauce_error
     else:
         sauce_value = f"没有找到相似度高于 **{threshold:.0f}%** 的结果。"
 
@@ -171,6 +174,44 @@ def format_hits(
         inline=False,
     )
     embed.set_footer(text=f"SauceNAO · 相似度阈值 {threshold:.0f}%")
+    return embed
+
+
+def format_iqdb_embed(hits, *, error: str | None = None) -> discord.Embed:
+    """IQDB 结果：前几条匹配 + 下方一张缩略图。"""
+    embed = discord.Embed(title="IQDB结果：", color=0x2E86DE)
+    if not hits:
+        embed.description = error or "没有找到相似度足够的匹配。"
+        return embed
+
+    lines: list[str] = []
+    for index, hit in enumerate(hits, start=1):
+        rating = f" · {hit.rating}" if hit.rating else ""
+        lines.append(f"{index}. [{hit.service} · {hit.similarity}%]({hit.url}){rating}")
+    embed.description = "\n".join(lines)[:4000]
+    if hits[0].thumbnail:
+        embed.set_image(url=hits[0].thumbnail)
+    return embed
+
+
+def format_tracemoe_embed(hits, *, error: str | None = None) -> discord.Embed:
+    """TraceMoe 结果：番剧 + 集数 + 相似度 + 下方一张截图。"""
+    embed = discord.Embed(title="TraceMoe结果：", color=0x9B59B6)
+    if not hits:
+        embed.description = error or "没有找到相似度足够的番剧。"
+        return embed
+
+    lines: list[str] = []
+    for index, hit in enumerate(hits, start=1):
+        episode = f" 第{hit.episode}集" if hit.episode not in (None, "") else ""
+        label = f"{hit.title}{episode}"
+        if hit.site_url:
+            lines.append(f"{index}. [{label}]({hit.site_url}) · 相似度 {hit.similarity * 100:.0f}%")
+        else:
+            lines.append(f"{index}. {label} · 相似度 {hit.similarity * 100:.0f}%")
+    embed.description = "\n".join(lines)[:4000]
+    if hits[0].image:
+        embed.set_image(url=hits[0].image)
     return embed
 
 

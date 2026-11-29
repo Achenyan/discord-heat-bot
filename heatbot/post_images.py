@@ -2,7 +2,6 @@
 
 通过 Discord REST 读取消息；Discord 在未开启 Message Content Intent 时
 会返回空的 attachments/content，因此读取首图必须同时开启该 intent。
-图片不下载，直接返回 CDN / Embed 图片 URL，交给 Discord 渲染。
 """
 
 from __future__ import annotations
@@ -15,12 +14,16 @@ import time
 from collections.abc import Iterable
 from pathlib import Path
 
+import aiohttp
 import discord
 
 log = logging.getLogger(__name__)
 
 PLACEHOLDER_FILENAME = "day_placeholder.png"
 PLACEHOLDER_URL = f"attachment://{PLACEHOLDER_FILENAME}"
+OVERSIZE_FILENAME = "oversize_placeholder.png"
+OVERSIZE_URL = f"attachment://{OVERSIZE_FILENAME}"
+_MAX_ATTACH_BYTES = 8 * 1024 * 1024
 _IMAGE_EXTENSIONS = (".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp")
 _MARKDOWN_IMAGE = re.compile(r"!\[[^\]]*\]\((https?://[^)\s]+)\)")
 _CACHE_TTL_SECONDS = 600.0
@@ -37,17 +40,20 @@ def _is_image_attachment(attachment: discord.Attachment) -> bool:
 
 def first_image_url(message: discord.Message) -> str | None:
     """按附件 → Embed 图片 → 正文 Markdown 的顺序取第一张图。"""
-    for attachment in message.attachments:
+    for attachment in getattr(message, "attachments", ()) or ():
         if _is_image_attachment(attachment):
             return attachment.url
 
-    for embed in message.embeds:
-        if embed.image and embed.image.url:
-            return embed.image.url
-        if embed.thumbnail and embed.thumbnail.url:
-            return embed.thumbnail.url
+    for embed in getattr(message, "embeds", ()) or ():
+        image = getattr(embed, "image", None)
+        if image is not None and getattr(image, "url", None):
+            return image.url
+        thumbnail = getattr(embed, "thumbnail", None)
+        if thumbnail is not None and getattr(thumbnail, "url", None):
+            return thumbnail.url
 
-    for match in _MARKDOWN_IMAGE.finditer(message.content or ""):
+    content = getattr(message, "content", "") or ""
+    for match in _MARKDOWN_IMAGE.finditer(content):
         return html.unescape(match.group(1))
     return None
 
@@ -132,6 +138,19 @@ def clear_image_cache() -> None:
     _CACHE.clear()
 
 
+def _asset_file(filename: str) -> discord.File | None:
+    """从 assets/ 读取图片并构造 Discord 文件。"""
+    candidates = [
+        Path(__file__).resolve().parents[1] / "assets" / filename,
+        Path.cwd() / "assets" / filename,
+    ]
+    for path in candidates:
+        if path.is_file():
+            return discord.File(path, filename=filename)
+    log.warning("图片素材不存在：assets/%s", filename)
+    return None
+
+
 def placeholder_image_path() -> Path | None:
     """占位图文件路径；打包后位于项目根目录 assets/。"""
     candidates = [
@@ -146,11 +165,12 @@ def placeholder_image_path() -> Path | None:
 
 def placeholder_file() -> discord.File | None:
     """为带占位图的 Embed 创建 Discord 文件。"""
-    path = placeholder_image_path()
-    if path is None:
-        log.warning("占位图不存在：assets/%s", PLACEHOLDER_FILENAME)
-        return None
-    return discord.File(path, filename=PLACEHOLDER_FILENAME)
+    return _asset_file(PLACEHOLDER_FILENAME)
+
+
+def oversize_file() -> discord.File | None:
+    """为「图片太大被省略」的占位图创建 Discord 文件。"""
+    return _asset_file(OVERSIZE_FILENAME)
 
 
 def embeds_need_placeholder(embeds: Iterable[discord.Embed]) -> bool:
@@ -159,3 +179,100 @@ def embeds_need_placeholder(embeds: Iterable[discord.Embed]) -> bool:
         embed.image is not None and embed.image.url == PLACEHOLDER_URL
         for embed in embeds
     )
+
+
+def embeds_need_oversize(embeds: Iterable[discord.Embed]) -> bool:
+    """检查一组 Embed 是否有任何一条使用了「图片太大」占位图。"""
+    return any(
+        embed.image is not None and embed.image.url == OVERSIZE_URL
+        for embed in embeds
+    )
+
+
+async def download_image_bytes(
+    session: aiohttp.ClientSession,
+    url: str,
+    *,
+    proxy: str | None = None,
+    max_bytes: int = _MAX_ATTACH_BYTES,
+    timeout: float = 20.0,
+    retries: int = 3,
+    retry_delay: float = 1.0,
+) -> tuple[bytes | None, str | None]:
+    """下载一张图片，失败自动重试。
+
+    返回 (data, reason)：成功为 (bytes, None)；失败为 (None, 失败原因)。
+    """
+    if not url or not url.startswith(("http://", "https://")):
+        return None, "invalid_url"
+
+    attempt = 0
+    last_reason = "unknown"
+    while attempt <= retries:
+        try:
+            async with session.get(
+                url,
+                proxy=proxy,
+                timeout=aiohttp.ClientTimeout(total=timeout),
+            ) as response:
+                status = response.status
+                if status in (403, 404):
+                    return None, f"http {status}"  # 过期/被删，重试无意义
+                if status == 429:
+                    last_reason = "http 429"
+                elif status >= 400:
+                    last_reason = f"http {status}"
+                else:
+                    data = await response.read()
+                    if not data:
+                        last_reason = "empty"
+                    elif len(data) > max_bytes:
+                        return None, "too_large"
+                    else:
+                        return data, None
+        except asyncio.TimeoutError:
+            last_reason = "timeout"
+        except aiohttp.ClientError as exc:
+            last_reason = f"net {type(exc).__name__}"
+        except Exception as exc:  # noqa: BLE001 - 记录任意下载异常
+            last_reason = type(exc).__name__
+        attempt += 1
+        if attempt <= retries:
+            await asyncio.sleep(retry_delay)
+    return None, last_reason
+
+
+async def download_images(
+    session: aiohttp.ClientSession,
+    urls: dict[int, str],
+    *,
+    proxy: str | None = None,
+    max_bytes: int = _MAX_ATTACH_BYTES,
+    concurrency: int = 5,
+    timeout: float = 20.0,
+    retries: int = 3,
+) -> tuple[dict[int, bytes], dict[int, str]]:
+    """并发下载多张图片，返回 (成功映射, 失败映射)。
+
+    成功映射 thread_id → 字节；失败映射 thread_id → 失败原因。
+    """
+    if not urls:
+        return {}, {}
+    semaphore = asyncio.Semaphore(max(1, concurrency))
+
+    async def one(thread_id: int, url: str) -> tuple[int, bytes | None, str | None]:
+        async with semaphore:
+            data, reason = await download_image_bytes(
+                session,
+                url,
+                proxy=proxy,
+                max_bytes=max_bytes,
+                timeout=timeout,
+                retries=retries,
+            )
+            return thread_id, data, reason
+
+    results = await asyncio.gather(*(one(tid, url) for tid, url in urls.items()))
+    success = {tid: data for tid, data, _reason in results if data}
+    failed = {tid: reason for tid, data, reason in results if not data}
+    return success, failed

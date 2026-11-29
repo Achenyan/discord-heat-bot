@@ -92,10 +92,17 @@ features:
   chart_top_n: 10
   # 图表中文字体；找不到时会自动尝试常见中文字体，再不行则退化为纯序号
   chart_font: "Microsoft YaHei"
-  # 是否在榜单每个作品下面显示帖子首楼的第一张图片
+  # 是否在榜单每个作品下面显示帖子首图
   post_images: true
-  # 占位图测试模式：所有榜单图片统一使用 assets/day_placeholder.png
-  # 设为 false 才读取论坛帖子真实首图
-  post_images_placeholder: true
+  # 占位图模式：true 时所有榜单图片统一使用 assets/day_placeholder.png；
+  # false 时读取论坛帖子真实首图，没有图片的帖子才回退占位图
+  post_images_placeholder: false
+  # 定时榜单的首图以附件上传（发送时下载并转存为消息附件），避免 CDN 临时链接过期
+  # 注意：手动查询（/day /week /moon /heat top）始终用 URL 直链，不下载、不占流量
+  attach_images: true
+  # 单张首图下载上限（MB），超过则回退占位图
+  attach_max_mb: 24
+  # 单条消息所有附件总大小上限（MB），超出部分回退占位图
+  attach_page_mb: 24
 
 log_level: INFO

@@ -14,7 +14,13 @@ from discord.ext import commands, tasks
 from ..config import Settings
 from ..embeds import period_embed, period_image_embeds
 from ..period import PERIODS, build_period_ranking
-from ..post_images import embeds_need_placeholder, fetch_first_images, placeholder_file
+from ..image_attach import page_files, resolve_attachment_refs
+from ..post_images import (
+    embeds_need_oversize,
+    embeds_need_placeholder,
+    oversize_file,
+    placeholder_file,
+)
 from ..scheduling import due_periods, period_key
 from ..storage import utcnow
 
@@ -111,10 +117,10 @@ class SchedulerCog(commands.Cog, name="Scheduler"):
         now = utcnow()
         for period in due:
             spec = PERIODS[period]
-            content, embeds, file = await self.build_message(guild, spec, now=now)
+            content, embeds, files = await self.build_message(guild, spec, now=now)
             sent = False
             try:
-                await channel.send(content=content, embeds=embeds, file=file)
+                await channel.send(content=content, embeds=embeds, files=files or None)
                 sent = True
             except discord.HTTPException:
                 log.exception("向 %s 发送%s失败", channel.name, spec.label)
@@ -130,6 +136,31 @@ class SchedulerCog(commands.Cog, name="Scheduler"):
                     period_key(local, period),
                 )
 
+    def _http_session(self):
+        http = getattr(self.bot, "http", None)
+        session = getattr(http, "_HTTPClient__session", None)
+        if session is None or getattr(session, "closed", True):
+            return None
+        return session
+
+    async def _resolve_images(self, pairs):
+        feats = self.settings.features
+        if feats.post_images_placeholder:
+            return {}, {}, True, {}
+        if not feats.attach_images:
+            return {tid: url for tid, url in pairs if url}, {}, False, {}
+        session = self._http_session()
+        proxy = getattr(getattr(self.bot, "http", None), "proxy", None)
+        refs, blobs, failed = await resolve_attachment_refs(
+            session,
+            proxy,
+            pairs,
+            page_size=10,
+            max_bytes=feats.attach_max_mb * 1024 * 1024,
+            page_budget_bytes=feats.attach_page_mb * 1024 * 1024,
+        )
+        return refs, blobs, False, failed
+
     async def build_message(
         self,
         guild: discord.Guild,
@@ -137,8 +168,8 @@ class SchedulerCog(commands.Cog, name="Scheduler"):
         *,
         now=None,
         apply_carry: bool = True,
-    ) -> tuple[str | None, list[discord.Embed], discord.File | None]:
-        """从快照构造周期榜单消息；开启占位图时附上占位图文件。"""
+    ) -> tuple[str | None, list[discord.Embed], list[discord.File]]:
+        """从快照构造周期榜单消息，返回 (content, embeds, files)。"""
         moment = now or utcnow()
         data = await asyncio.to_thread(
             self.storage.period_activity,
@@ -163,28 +194,45 @@ class SchedulerCog(commands.Cog, name="Scheduler"):
             daily_carry=daily_carry,
         )
         if self.settings.features.post_images:
-            if self.settings.features.post_images_placeholder:
-                images: dict[int, str] = {}
-                placeholder = True
-            else:
-                images = await fetch_first_images(
-                    self.bot,
-                    [item.thread_id for item in ranking.posts],
+            pairs = [(p.thread_id, p.image_url) for p in ranking.posts]
+            refs, blobs, placeholder, failed = await self._resolve_images(pairs)
+            has_url = sum(1 for _tid, url in pairs if url)
+            if failed:
+                reasons = "；".join(
+                    f"{tid}:{reason}" for tid, reason in list(failed.items())[:8]
                 )
-                placeholder = False
+                log.warning(
+                    "%s 首图下载：%d/%d 成功，%d 张未完成（%s）",
+                    spec.label,
+                    len(blobs),
+                    has_url,
+                    len(failed),
+                    reasons,
+                )
+            else:
+                log.info("%s 首图下载：%d/%d 成功", spec.label, len(blobs), has_url)
             header, embeds = period_image_embeds(
                 ranking,
                 self.settings,
-                images,
+                refs,
                 placeholder=placeholder,
+                failed_tids=set(failed),
             )
-            file = placeholder_file() if embeds_need_placeholder(embeds) else None
-            return header, embeds, file
-        return None, [period_embed(ranking, self.settings)], None
+            files = page_files([tid for tid, _ in pairs], blobs, refs) if blobs else []
+            if embeds_need_oversize(embeds):
+                of = oversize_file()
+                if of is not None:
+                    files.append(of)
+            if embeds_need_placeholder(embeds):
+                pf = placeholder_file()
+                if pf is not None:
+                    files.append(pf)
+            return header, embeds, files
+        return None, [period_embed(ranking, self.settings)], []
 
     async def build_embed(self, guild: discord.Guild, spec, *, now=None, apply_carry: bool = True):
         """兼容旧调用：返回周期榜单的第一条 Embed。"""
-        _content, embeds, _file = await self.build_message(
+        _content, embeds, _files = await self.build_message(
             guild,
             spec,
             now=now,
@@ -194,7 +242,7 @@ class SchedulerCog(commands.Cog, name="Scheduler"):
 
     async def publish_test(self, guild: discord.Guild, channel: discord.TextChannel) -> None:
         """向指定频道发一条公开测试日榜，不写入正式发送状态。"""
-        content, embeds, file = await self.build_message(
+        content, embeds, files = await self.build_message(
             guild,
             PERIODS["day"],
             apply_carry=False,
@@ -204,7 +252,7 @@ class SchedulerCog(commands.Cog, name="Scheduler"):
             test_content = f"🧪 测试\n{content}\n{test_content}"
         if embeds:
             embeds[0].title = f"🧪 测试 · {embeds[0].title}"
-        await channel.send(content=test_content, embeds=embeds, file=file)
+        await channel.send(content=test_content, embeds=embeds, files=files or None)
 
     async def _mark(self, guild_id: int, due: list[str], local: datetime) -> None:
         for period in due:

@@ -227,6 +227,28 @@ def test_ranking_image_embeds_uses_first_image(tmp_path: Path) -> None:
     assert embeds[1].image.url == "attachment://day_placeholder.png"
 
 
+def test_period_image_embeds_marks_failed_download(tmp_path: Path) -> None:
+    ranking = PeriodRanking(
+        spec=PERIODS["day"],
+        posts=[make_period_post(1, 40.0), make_period_post(2, 20.0)],
+        total_candidates=2,
+        period_start=NOW - timedelta(days=1),
+        coverage_start=NOW - timedelta(days=30),
+        coverage_end=NOW,
+        estimated_count=0,
+        partial=False,
+    )
+    _header, embeds = period_image_embeds(
+        ranking,
+        make_settings(tmp_path),
+        {},
+        failed_tids={1},
+    )
+
+    assert "本贴图片下载未完成" in (embeds[0].description or "")
+    assert "本贴图片下载未完成" not in (embeds[1].description or "")
+
+
 def test_period_placeholder_uses_placeholder_for_every_post(tmp_path: Path) -> None:
     ranking = PeriodRanking(
         spec=PERIODS["day"],

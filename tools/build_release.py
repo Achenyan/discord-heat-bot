@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import argparse
 import hashlib
 import shutil
 import time
@@ -60,7 +61,17 @@ def _zip_dir(stage: Path, archive: Path) -> None:
 
 
 def main() -> None:
+    parser = argparse.ArgumentParser()
+    parser.add_argument(
+        "--text-only",
+        action="store_true",
+        help="生成关闭图片榜单的文字版包",
+    )
+    args = parser.parse_args()
+
     version = _version()
+    if args.text_only:
+        version = f"{version}-text"
     stage = DIST / f"discord-heat-bot-{version}"
     if stage.exists():
         shutil.rmtree(stage)
@@ -74,6 +85,12 @@ def main() -> None:
         source = ROOT / name
         if source.exists():
             shutil.copytree(source, stage / name, ignore=_ignored)
+
+    if args.text_only:
+        (stage / "heatbot" / "build_info.py").write_text(
+            '"""构建期功能开关：文字榜单专用包。"""\n\nTEXT_ONLY = True\n',
+            encoding="utf-8",
+        )
 
     # 用户数据目录和 config.yaml / .env 不打包，覆盖升级时保留旧文件。
     (stage / "data").mkdir(exist_ok=True)

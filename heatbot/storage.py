@@ -36,7 +36,8 @@ CREATE TABLE IF NOT EXISTS snapshots (
     heat            REAL    NOT NULL,
     created_at      TEXT,
     last_activity   TEXT,
-    tags            TEXT
+    tags            TEXT,
+    image_url       TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_snapshots_guild_time ON snapshots (guild_id, captured_at);
 CREATE INDEX IF NOT EXISTS idx_snapshots_thread_time ON snapshots (thread_id, captured_at);
@@ -204,6 +205,7 @@ class SnapshotStore:
             ("created_at", "TEXT"),
             ("last_activity", "TEXT"),
             ("tags", "TEXT"),
+            ("image_url", "TEXT"),
         ):
             if name not in columns:
                 conn.execute(f"ALTER TABLE snapshots ADD COLUMN {name} {ddl}")
@@ -252,6 +254,7 @@ class SnapshotStore:
                 _iso(item.post.created_at),
                 _iso(item.post.last_activity),
                 json.dumps(list(item.post.tags), ensure_ascii=False),
+                getattr(item.post, "image_url", None),
             )
             for item in posts
         ]
@@ -284,8 +287,8 @@ class SnapshotStore:
                 INSERT INTO snapshots (
                     guild_id, channel_id, thread_id, title, captured_at,
                     total_messages, participants, window_messages, window_reactions, heat,
-                    created_at, last_activity, tags
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    created_at, last_activity, tags, image_url
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 rows,
             )
@@ -402,6 +405,7 @@ class SnapshotStore:
                     latest=latest_point,
                     baseline=baseline_point,
                     estimated=estimated,
+                    image_url=latest["image_url"] if "image_url" in latest.keys() else None,
                 )
             )
 

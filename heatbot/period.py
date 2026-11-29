@@ -122,6 +122,7 @@ def build_period_ranking(
                 estimated=record.estimated,
                 baseline_at=baseline.captured_at if baseline else None,
                 latest_at=record.latest.captured_at,
+                image_url=record.image_url,
             )
         )
 

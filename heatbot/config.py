@@ -15,6 +15,8 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import yaml
 
+from .build_info import TEXT_ONLY
+
 DEFAULT_CONFIG: dict[str, Any] = {
     "token_env": "DISCORD_TOKEN",
     # 填入服务器 ID 可让斜杠命令立即生效；0 / 留空表示全局同步（最长约 1 小时）。
@@ -72,7 +74,10 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "chart_top_n": 10,
         "chart_font": "Microsoft YaHei",
         "post_images": True,
-        "post_images_placeholder": True,
+        "post_images_placeholder": False,
+        "attach_images": True,
+        "attach_max_mb": 24,
+        "attach_page_mb": 24,
     },
     "log_level": "INFO",
 }
@@ -216,7 +221,10 @@ class FeatureSettings:
     chart_top_n: int = 10
     chart_font: str = "Microsoft YaHei"
     post_images: bool = True
-    post_images_placeholder: bool = True
+    post_images_placeholder: bool = False
+    attach_images: bool = True
+    attach_max_mb: int = 24
+    attach_page_mb: int = 24
 
 
 @dataclass(frozen=True, slots=True)
@@ -355,11 +363,18 @@ def _build_settings(config: Mapping[str, Any], config_path: Path) -> Settings:
         charts=_as_bool(features_raw.get("charts"), "features.charts"),
         chart_top_n=_as_int(features_raw.get("chart_top_n"), "features.chart_top_n", minimum=1, maximum=20),
         chart_font=str(features_raw.get("chart_font") or "Microsoft YaHei").strip(),
-        post_images=_as_bool(features_raw.get("post_images", True), "features.post_images"),
+        post_images=(
+            False
+            if TEXT_ONLY
+            else _as_bool(features_raw.get("post_images", True), "features.post_images")
+        ),
         post_images_placeholder=_as_bool(
-            features_raw.get("post_images_placeholder", True),
+            features_raw.get("post_images_placeholder", False),
             "features.post_images_placeholder",
         ),
+        attach_images=_as_bool(features_raw.get("attach_images", True), "features.attach_images"),
+        attach_max_mb=_as_int(features_raw.get("attach_max_mb", 24), "features.attach_max_mb", minimum=1, maximum=25),
+        attach_page_mb=_as_int(features_raw.get("attach_page_mb", 24), "features.attach_page_mb", minimum=1, maximum=100),
     )
 
     proxy_raw = config.get("proxy") or {}

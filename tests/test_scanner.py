@@ -32,6 +32,9 @@ class FakeMessage:
     created_at: datetime
     author: FakeAuthor
     reactions: tuple[FakeReaction, ...] = ()
+    attachments: tuple = ()
+    embeds: tuple = ()
+    content: str = ""
 
 
 @dataclass
@@ -120,18 +123,33 @@ def test_collect_skips_bots_for_authors(tmp_path) -> None:
     assert sample.window_authors == 1
 
 
-def test_collect_stops_at_window_boundary(tmp_path) -> None:
+def test_collect_counts_only_in_window_messages(tmp_path) -> None:
     now = utcnow()
     thread = FakeThread()
     thread.messages = [
         FakeMessage(3, now - timedelta(hours=1), FakeAuthor(1)),
         FakeMessage(2, now - timedelta(hours=30), FakeAuthor(2)),
-        # 由于消息按时间倒序，遇到窗口外消息后不再继续统计
         FakeMessage(1, now - timedelta(minutes=5), FakeAuthor(3)),
     ]
     scanner = make_scanner(tmp_path)
     sample = run(scanner._collect(thread))
+    # 只有窗口内（<=24h）的消息计入：1h 前 + 5min 前 = 2
+    assert sample.window_messages == 2
+
+
+def test_collect_captures_image_outside_window(tmp_path) -> None:
+    now = utcnow()
+    thread = FakeThread()
+    image = SimpleNamespace(filename="cover.png", content_type="image/png", url="https://cdn.example/cover.png")
+    thread.messages = [
+        FakeMessage(3, now - timedelta(hours=1), FakeAuthor(1)),
+        # 首楼在统计窗口外，但有图，仍应采集到
+        FakeMessage(2, now - timedelta(hours=40), FakeAuthor(2), attachments=(image,)),
+    ]
+    scanner = make_scanner(tmp_path)
+    sample = run(scanner._collect(thread))
     assert sample.window_messages == 1
+    assert sample.image_url == "https://cdn.example/cover.png"
 
 
 def test_scan_channel_scores_and_records(tmp_path, monkeypatch) -> None:

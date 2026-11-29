@@ -323,6 +323,7 @@ def period_image_embeds(
     images: dict[int, str],
     *,
     placeholder: bool = False,
+    failed_tids: set[int] | None = None,
 ) -> tuple[str, list[discord.Embed]]:
     """周期榜单：每个作品一个 Embed，图片显示在作品信息下面。"""
     spec = ranking.spec
@@ -346,7 +347,12 @@ def period_image_embeds(
         )
         title = item.title.replace("[", "［").replace("]", "］")
         embed.description = f"[{truncate(title, 200)}]({item.url}) · 热度 {item.heat.total:.1f}"
-        image = PLACEHOLDER_URL if placeholder else images.get(item.thread_id, PLACEHOLDER_URL)
+        if failed_tids and item.thread_id in failed_tids:
+            embed.description += " [本贴图片下载未完成]"
+        if placeholder:
+            image = PLACEHOLDER_URL
+        else:
+            image = images.get(item.thread_id) or PLACEHOLDER_URL
         embed.set_image(url=image)
         embeds.append(embed)
     return header, embeds
@@ -363,6 +369,7 @@ def ranking_image_embeds(
     cached: bool = False,
     stale: bool = False,
     placeholder: bool = False,
+    failed_tids: set[int] | None = None,
 ) -> tuple[str, list[discord.Embed]]:
     """当前排行：每个作品一个带首图的 Embed。"""
     header_lines = [
@@ -399,11 +406,12 @@ def ranking_image_embeds(
         )
         title = item.post.title.replace("[", "［").replace("]", "］")
         embed.description = f"[{truncate(title, 200)}]({item.post.url}) · 热度 {item.heat.total:.1f}"
-        image = (
-            PLACEHOLDER_URL
-            if placeholder
-            else images.get(item.post.thread_id, PLACEHOLDER_URL)
-        )
+        if failed_tids and item.post.thread_id in failed_tids:
+            embed.description += " [本贴图片下载未完成]"
+        if placeholder:
+            image = PLACEHOLDER_URL
+        else:
+            image = images.get(item.post.thread_id) or PLACEHOLDER_URL
         embed.set_image(url=image)
         embeds.append(embed)
     return header, embeds
